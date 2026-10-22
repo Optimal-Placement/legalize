@@ -7,8 +7,8 @@ use std::path::Path;
 /// Placement legalization
 struct Args {
     /// recursive bisection
-    #[argh(switch, short = 'b')]
-    bisection: bool,
+    #[argh(option, short = 'b')]
+    bisection: Option<usize>,
 
     /// tetris legalization
     #[argh(switch, short = 't')]
@@ -108,7 +108,7 @@ fn main() {
 
     println!("{} blocks in total", lp.blocks.len());
 
-    if arguments.bisection {
+    if arguments.bisection.is_some() {
         /*
         println!("Initializing area grid . . .");
         let area_grid = legalize::legalize::AreaGrid::new(&lp.blocks, 0.1);
@@ -118,7 +118,7 @@ fn main() {
         */
 
         let regions = legalize::legalize::recursive_bisection(
-            &lp.blocks, None
+            &lp.blocks, None, arguments.bisection.unwrap()
             // legalize::legalize::no_direction_heuristic,
             // legalize::legalize::CutAndPenalizeStreamlined::new(
             //    10,
