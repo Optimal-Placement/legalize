@@ -2022,8 +2022,72 @@ fn ar_penalty(bias: f32, split_dimension: f32, alternate_dimension: f32) -> f32 
     r1 * r2
 }
 
+struct CutPenalty {
+    blocks: Vec<LegalBlock>,
+}
+
+impl CutPenalty {
+    pub fn new(blocks: &[LegalBlock], region: &Region, num_large_blocks: usize) -> Self {
+        let mut blocks: Vec<LegalBlock> = region.blocks
+            .iter()
+            .map(|b| blocks[*b])
+            .collect();
+        blocks.sort_by(|a, b| block_area(b).total_cmp(&block_area(a)));
+        blocks.truncate(num_large_blocks);
+        Self {
+            blocks,
+        }
+    }
+
+    pub fn compute(&self, block: &LegalBlock, horizontal: bool) -> f32 {
+        let mut penalty = 0.0;
+        for large_block in &self.blocks {
+            let span = if !horizontal {
+                large_block.w / 2.0
+            } else {
+                large_block.h / 2.0
+            };
+
+            let center = if !horizontal {
+                large_block.x + (large_block.w / 2.0)
+            } else {
+                large_block.y + (large_block.h / 2.0)
+            };
+
+            let cut_coord = if !horizontal {
+                block.x + (block.w / 2.0)
+            } else {
+                block.y + (block.h / 2.0)
+            };
+
+            // Compute the distance from the center of the block to the cut line,
+            // ignoring any distance beyond the bounds of the block.
+            let cut_dist = (cut_coord - center).abs().min(span);
+
+            // Normalize the cut distance to be from 0 to 1.
+            let cut_dist = cut_dist / span;
+
+            // Flip the sign so less distance means more penalty.
+            penalty += 1.0 - cut_dist;
+        }
+
+        penalty
+    }
+}
+
 fn block_area(block: &LegalBlock) -> f32 {
     block.w * block.h
+}
+
+fn total_penalty(
+    bias: f32,
+    split_dimension: f32,
+    alternate_dimension: f32,
+    cut_calc: &CutPenalty,
+    block: &LegalBlock,
+    horizontal: bool,
+) -> f32 {
+    ar_penalty(bias, split_dimension, alternate_dimension) + cut_calc.compute(block, horizontal)
 }
 
 // find_cut scans through the blocks that belong to a
@@ -2047,6 +2111,7 @@ fn find_cut(
     horizontal: bool,
     width: f32,
     height: f32,
+    num_large_blocks: usize,
 ) -> (f32, Vec<usize>, f32, Vec<usize>, f32) {
     let mut a_area = 0.0;
     let mut b_area = 0.0;
@@ -2067,14 +2132,28 @@ fn find_cut(
         });
     }
 
+    let cut_calc = CutPenalty::new(blocks, region, num_large_blocks);
+
     // Best split point initially -- *after* block 0 in the list
     let mut best = 0;
     a_area += block_area(&blocks[block_order[0]]);
     let mut best_penalty;
     if horizontal {
-        best_penalty = ar_penalty(a_area / total_area, height, width);
+        best_penalty = total_penalty(
+            a_area / total_area,
+            height, width,
+            &cut_calc,
+            &blocks[block_order[0]],
+            true,
+        );
     } else {
-        best_penalty = ar_penalty(a_area / total_area, width, height);
+        best_penalty = total_penalty(
+            a_area / total_area,
+            width, height,
+            &cut_calc,
+            &blocks[block_order[0]],
+            false,
+        );
     }
 
     // We check the potential split point,
@@ -2087,9 +2166,21 @@ fn find_cut(
         // Compute the penalty for splitting up o split point
         let penalty;
         if horizontal {
-            penalty = ar_penalty(a_area / total_area, height, width);
+            penalty = total_penalty(
+                a_area / total_area,
+                height, width,
+                &cut_calc,
+                &blocks[block_order[split]],
+                true,
+            );
         } else {
-            penalty = ar_penalty(a_area / total_area, width, height);
+            penalty = total_penalty(
+                a_area / total_area,
+                width, height,
+                &cut_calc,
+                &blocks[block_order[split]],
+                false,
+            );
         }
 
         // Update the "best" if needed
@@ -2155,6 +2246,7 @@ pub fn recursive_bisection(
     // filter_heuristics: &[&dyn Fn(&[LegalBlock], &Region, &CutLine) -> bool],
     // selection_heuristic: impl Fn(&[LegalBlock], &Region, (&[CutLine], &[CutLine])) -> Option<CutLine>,
     max_depth: Option<usize>,
+    num_large_blocks: usize,
 ) -> Vec<Region> {
     //let block_indices: Vec<usize> = (0..blocks.len()).collect();
     let mut regions = Vec::new();
@@ -2220,9 +2312,9 @@ pub fn recursive_bisection(
 
         println!("Region {}  {} x {}", region_index, dx, dy);
         let (hpenalty, h_a, h_area_a, h_b, h_area_b) =
-            find_cut(blocks, &regions[region_index], true, dx, dy);
+            find_cut(blocks, &regions[region_index], true, dx, dy, num_large_blocks);
         let (vpenalty, v_a, v_area_a, v_b, v_area_b) =
-            find_cut(blocks, &regions[region_index], false, dx, dy);
+            find_cut(blocks, &regions[region_index], false, dx, dy, num_large_blocks);
 
         println!("hpenalty {} vpenalty {}", hpenalty, vpenalty);
 
