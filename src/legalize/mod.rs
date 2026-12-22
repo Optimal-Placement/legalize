@@ -495,7 +495,7 @@ pub fn legalize_circuit(bc: &mut BookshelfCircuit, kind: LegalKind) {
     let mut blocks = Vec::new();
 
     for c in 0..bc.cells.len() {
-        if !bc.cells[c].terminal {
+        if !bc.cells[c].is_pad() {
             blocks.push(LegalBlock {
                 tag: c,
                 x: bc.cellpos[c].x,
